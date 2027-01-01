@@ -8,6 +8,8 @@ Fork of poteto/noodle v0.1.5 with extended provider support.
 * **dispatcher:** inline preamble and skill content into prompts for providers without a system-prompt channel
 * **dispatcher:** set `DSH_PERMISSION_MODE=danger-full-access` for dsh dispatches so worktree commits are not blocked by the workspace-write sandbox
 * **parse:** canonical stream adapters for `opencode run --format json`, `dsh headless --json` and `hermes chat --format stream-json`, with provider detection and fixture coverage
+* **parse:** dsh adapter accumulates step usage into the turn result and surfaces thinking as activity; opencode adapter emits init on the first step of the run
+* **config:** `routing.defaults.model` is optional for opencode/dsh/hermes — these CLIs select their own configured model when none is set
 * **parse:** only emit a result event on terminal opencode `step_finish` (reason != tool-calls) so mid-run steps do not trip the meta-repair watchdog
 * **stamp:** route lines through the session provider adapter before falling back to content detection
 * **cli:** provider-aware repair menu and per-provider `[agents.*]` config tables
