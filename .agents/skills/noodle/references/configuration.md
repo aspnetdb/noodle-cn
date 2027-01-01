@@ -25,8 +25,8 @@ mode = "supervised"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`) |
-| `model` | string | `"claude-opus-4-6"` | Model identifier |
+| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`, `"dsh"`, `"opencode"`) |
+| `model` | string | `"claude-opus-4-6"` | Model identifier. Optional for `dsh`/`opencode` — those CLIs select their own configured model |
 
 ## `[skills]`
 
@@ -53,6 +53,24 @@ mode = "supervised"
 |-------|------|---------|-------------|
 | `path` | string | `""` | Path to Codex CLI binary |
 | `args` | string[] | `[]` | Extra CLI arguments for every invocation |
+
+## `[agents.dsh]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the `dsh` binary (DeepSeek Harness) |
+| `args` | string[] | `[]` | Extra CLI arguments for every invocation |
+
+Runs `dsh headless --json -` with the task on stdin. Process runtime only.
+
+## `[agents.opencode]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the `opencode` binary |
+| `args` | string[] | `[]` | Extra CLI arguments for every invocation |
+
+Runs `opencode run --format json --auto` with the prompt on stdin. Process runtime only.
 
 ## `[runtime]`
 

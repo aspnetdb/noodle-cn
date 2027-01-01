@@ -32,6 +32,7 @@ Detect the platform and install:
 
 - **macOS:** `brew install poteto/tap/noodle`
 - **Linux/Windows:** Download the binary for your platform from `https://github.com/poteto/noodle/releases/latest` and place it on PATH.
+- **This fork (noodle-cn), from source:** `git clone https://github.com/aspnetdb/noodle-cn && cd noodle-cn && pnpm install && pnpm build` — the binary lands at `./bin/noodle`. Requires Go 1.25+ and pnpm 10+.
 
 Verify: `noodle --version` prints a version string.
 
@@ -46,9 +47,9 @@ The noodle skill teaches agents how to use the CLI and write skills. Copy this o
 Fetch these files from GitHub:
 
 ```
-https://raw.githubusercontent.com/poteto/noodle/main/.agents/skills/noodle/SKILL.md
-https://raw.githubusercontent.com/poteto/noodle/main/.agents/skills/noodle/references/skill-authoring.md
-https://raw.githubusercontent.com/poteto/noodle/main/.agents/skills/noodle/references/configuration.md
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/.agents/skills/noodle/SKILL.md
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/.agents/skills/noodle/references/skill-authoring.md
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/.agents/skills/noodle/references/configuration.md
 ```
 
 Write them to the same paths under the project root (`.agents/skills/noodle/...`). Create directories as needed.
@@ -57,7 +58,7 @@ Write them to the same paths under the project root (`.agents/skills/noodle/...`
 
 **Skip if:** `.noodle.toml` exists at the project root.
 
-Ask the user which provider they use: **Claude** or **Codex**. Then generate `.noodle.toml`:
+Ask the user which provider they use: **Claude**, **Codex**, **DSH** (DeepSeek Harness), or **OpenCode**. Then generate `.noodle.toml`:
 
 For **Claude**:
 ```toml
@@ -95,13 +96,47 @@ done = "adapters/backlog-done"
 edit = "adapters/backlog-edit"
 ```
 
+For **DSH** (DeepSeek Harness — `dsh headless`; the CLI selects its own configured model, so `model` is omitted):
+```toml
+mode = "supervised"
+
+[routing.defaults]
+provider = "dsh"
+
+[skills]
+paths = [".agents/skills"]
+
+[adapters.backlog.scripts]
+sync = "adapters/backlog-sync"
+add = "adapters/backlog-add"
+done = "adapters/backlog-done"
+edit = "adapters/backlog-edit"
+```
+
+For **OpenCode** (`opencode run`; omit `model` to use OpenCode's configured default, or set `model = "provider/model"`):
+```toml
+mode = "supervised"
+
+[routing.defaults]
+provider = "opencode"
+
+[skills]
+paths = [".agents/skills"]
+
+[adapters.backlog.scripts]
+sync = "adapters/backlog-sync"
+add = "adapters/backlog-add"
+done = "adapters/backlog-done"
+edit = "adapters/backlog-edit"
+```
+
 Then fetch the default adapter scripts from GitHub and write them to `adapters/`:
 
 ```
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-sync
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-add
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-done
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-edit
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/defaults/adapters/backlog-sync
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/defaults/adapters/backlog-add
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/defaults/adapters/backlog-done
+https://raw.githubusercontent.com/aspnetdb/noodle-cn/main/defaults/adapters/backlog-edit
 ```
 
 Create `adapters/` and write each file there. Make them executable (`chmod +x`).

@@ -18,6 +18,8 @@ max_concurrent = 4
 
 `max_concurrent` defaults to 4. This caps how many local agent processes run simultaneously, independent of the global `max_concurrency` ceiling.
 
+Supported providers on this runtime: `claude`, `codex`, `dsh` (DeepSeek Harness headless), and `opencode`. The `dsh` and `opencode` providers are process-runtime only — sprite images ship the Claude and Codex CLIs, not those two.
+
 ## Sprites
 
 Sprites ships as a built-in runtime today but will be split into its own runtime plugin in the future. Cloud sandboxes via [sprites.dev](https://sprites.dev). Each agent runs in an isolated cloud VM with its own filesystem and git worktree.

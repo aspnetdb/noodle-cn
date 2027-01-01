@@ -39,8 +39,8 @@ Controls which Agent provider and model are used for skill execution.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `provider` | string | `"claude"` | Agent provider name (e.g. `"claude"`, `"codex"`) |
-| `model` | string | `"claude-opus-4-6"` | Model identifier passed to the provider |
+| `provider` | string | `"claude"` | Agent provider name (`"claude"`, `"codex"`, `"dsh"`, `"opencode"`) |
+| `model` | string | `"claude-opus-4-6"` | Model identifier passed to the provider. Optional for `dsh` and `opencode` — those CLIs select their own configured model when omitted |
 
 ```toml
 [routing.defaults]
@@ -110,6 +110,36 @@ args = ["--dangerously-skip-permissions", "--verbose"]
 [agents.codex]
 path = "~/.codex"
 args = ["--full-auto"]
+```
+
+#### `[agents.dsh]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the `dsh` binary (DeepSeek Harness) |
+| `args` | string[] | `[]` | Additional CLI arguments passed on every invocation |
+
+Noodle runs `dsh headless --json -` and writes the task to stdin. `dsh` uses its own configured model; `routing.defaults.model` is informational for this provider.
+
+Cook sessions need write access beyond the worktree cwd (a linked worktree's git dir lives in the primary checkout), so Noodle dispatches dsh with `DSH_PERMISSION_MODE=danger-full-access` — the same autonomous-cook semantics as Claude's `bypassPermissions` and Codex's bypass flag. Set `DSH_PERMISSION_MODE` in the stage's env vars to override.
+
+```toml
+[agents.dsh]
+args = ["--profile", "headless"]
+```
+
+#### `[agents.opencode]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the `opencode` binary |
+| `args` | string[] | `[]` | Additional CLI arguments passed on every invocation |
+
+Noodle runs `opencode run --format json --auto` and writes the prompt to stdin. When `routing.defaults.model` is set it is passed as `--model provider/model`; otherwise OpenCode uses its configured default.
+
+```toml
+[agents.opencode]
+args = ["--pure"]
 ```
 
 ---
