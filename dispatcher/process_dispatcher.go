@@ -105,6 +105,8 @@ func (d *ProcessDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 		warnings:      skillBundle.Warnings,
 		controller:    controller,
 		sink:          d.sink,
+		// opencode run ends with an exit code, not a terminal result event.
+		completeOnCleanExit: stringx.Normalize(req.Provider) == "opencode",
 	})
 	session.start(ctx)
 	return session, nil
@@ -198,12 +200,13 @@ func (d *ProcessDispatcher) startSessionProcess(
 
 // configureStdin sets up stdin handling for the started process. For Claude,
 // creates a controller that owns stdin for live steering and sends the prompt
-// as the first stream-json user message. For other providers (codex), writes
-// the prompt to stdin and closes it.
+// as the first stream-json user message. For non-steerable providers (codex,
+// dsh, opencode), writes the prompt to stdin and closes it.
 func (d *ProcessDispatcher) configureStdin(
 	ctx context.Context, process *ProcessHandle, provider, composedPrompt string,
 ) (*claudeController, error) {
-	if stringx.Normalize(provider) == "codex" {
+	switch stringx.Normalize(provider) {
+	case "codex", "dsh", "opencode":
 		go func() {
 			_, _ = io.WriteString(process.Stdin(), composedPrompt)
 			_ = process.Stdin().Close()
@@ -232,6 +235,16 @@ func (d *ProcessDispatcher) buildCmd(req DispatchRequest, systemPrompt string) (
 	switch provider {
 	case "codex":
 		args := codexBaseArgs(req)
+		args = append(args, extraArgs...)
+		return exec.Command(binary, args...), nil
+
+	case "dsh":
+		args := dshBaseArgs()
+		args = append(args, extraArgs...)
+		return exec.Command(binary, args...), nil
+
+	case "opencode":
+		args := opencodeBaseArgs(req)
 		args = append(args, extraArgs...)
 		return exec.Command(binary, args...), nil
 
@@ -268,6 +281,22 @@ func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
 			}
 		}
 		return "codex"
+	case "dsh":
+		if path := strings.TrimSpace(d.providerConfigs.Dsh.Path); path != "" {
+			candidate := filepath.Join(filex.ExpandHome(path), "dsh")
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
+		}
+		return "dsh"
+	case "opencode":
+		if path := strings.TrimSpace(d.providerConfigs.Opencode.Path); path != "" {
+			candidate := filepath.Join(filex.ExpandHome(path), "opencode")
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
+		}
+		return "opencode"
 	default:
 		if path := strings.TrimSpace(d.providerConfigs.Claude.Path); path != "" {
 			candidate := filepath.Join(filex.ExpandHome(path), "claude")
@@ -283,6 +312,10 @@ func (d *ProcessDispatcher) resolveExtraArgs(provider string) []string {
 	switch stringx.Normalize(provider) {
 	case "codex":
 		return d.providerConfigs.Codex.Args
+	case "dsh":
+		return d.providerConfigs.Dsh.Args
+	case "opencode":
+		return d.providerConfigs.Opencode.Args
 	default:
 		return d.providerConfigs.Claude.Args
 	}

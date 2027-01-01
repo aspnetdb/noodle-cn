@@ -220,10 +220,15 @@ func (d *SpritesDispatcher) buildSpriteCommand(
 	ctx context.Context, sprite spriteHandle, req DispatchRequest, systemPrompt string,
 ) (*sprites.Cmd, io.ReadCloser, error) {
 	var agentArgs []string
-	if strings.EqualFold(strings.TrimSpace(req.Provider), "codex") {
+	switch strings.ToLower(strings.TrimSpace(req.Provider)) {
+	case "codex":
 		agentArgs = buildSpriteCodexArgs(req)
-	} else {
+	case "", "claude":
 		agentArgs = buildSpriteClaudeArgs(req, systemPrompt)
+	default:
+		// dsh and opencode run on the local process runtime only; sprite
+		// images do not ship those CLIs.
+		return nil, nil, fmt.Errorf("provider %q not available on sprites runtime", req.Provider)
 	}
 
 	quotedArgs := make([]string, len(agentArgs))

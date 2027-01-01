@@ -39,11 +39,30 @@ var claudeLineTypes = map[string]struct{}{
 	"controlresponse":  {},
 }
 
+var dshLineTypes = map[string]struct{}{
+	"session":     {},
+	"status":      {},
+	"thinking":    {},
+	"tool_call":   {},
+	"tool_result": {},
+	"final":       {},
+}
+
+var opencodeLineTypes = map[string]struct{}{
+	"tool_use":        {},
+	"step_start":      {},
+	"step_finish":     {},
+	"retry":           {},
+	"background_wait": {},
+}
+
 func NewRegistry() *Registry {
 	return &Registry{
 		adapters: map[string]LogAdapter{
-			"claude": ClaudeAdapter{},
-			"codex":  CodexAdapter{},
+			"claude":   ClaudeAdapter{},
+			"codex":    CodexAdapter{},
+			"dsh":      &DshAdapter{},
+			"opencode": OpencodeAdapter{},
 		},
 	}
 }
@@ -82,7 +101,8 @@ func (r *Registry) ParseLine(line []byte) (string, []CanonicalEvent, error) {
 // DetectProvider picks the best adapter from a line's top-level "type".
 func DetectProvider(line []byte) (string, error) {
 	var probe struct {
-		Type string `json:"type"`
+		Type string          `json:"type"`
+		Part json.RawMessage `json:"part"`
 	}
 	if err := json.Unmarshal(line, &probe); err != nil {
 		return "", fmt.Errorf("parse NDJSON line: %w", err)
@@ -98,6 +118,25 @@ func DetectProvider(line []byte) (string, error) {
 	}
 	if _, ok := claudeLineTypes[lineType]; ok {
 		return "claude", nil
+	}
+	if _, ok := dshLineTypes[lineType]; ok {
+		return "dsh", nil
+	}
+	if _, ok := opencodeLineTypes[lineType]; ok {
+		return "opencode", nil
+	}
+
+	// dsh and opencode both emit "text": dsh carries a top-level text string,
+	// opencode wraps the part in a "part" object.
+	if lineType == "text" {
+		if len(probe.Part) > 0 {
+			return "opencode", nil
+		}
+		return "dsh", nil
+	}
+	// Only opencode emits a top-level "error" event.
+	if lineType == "error" {
+		return "opencode", nil
 	}
 
 	// Claude transport control responses can appear with type variants across

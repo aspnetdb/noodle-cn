@@ -56,5 +56,13 @@ func (a *App) ProviderConfigs() dispatcher.ProviderConfigs {
 			Path: a.Config.Agents.Codex.Path,
 			Args: a.Config.Agents.Codex.Args,
 		},
+		Dsh: dispatcher.ProviderConfig{
+			Path: a.Config.Agents.Dsh.Path,
+			Args: a.Config.Agents.Dsh.Args,
+		},
+		Opencode: dispatcher.ProviderConfig{
+			Path: a.Config.Agents.Opencode.Path,
+			Args: a.Config.Agents.Opencode.Args,
+		},
 	}
 }

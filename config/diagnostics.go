@@ -18,7 +18,8 @@ func Validate(config Config) ValidationResult {
 		Diagnostics: make([]ConfigDiagnostic, 0),
 	}
 
-	if config.Routing.Defaults.Provider == "" || config.Routing.Defaults.Model == "" {
+	if config.Routing.Defaults.Provider == "" ||
+		(config.Routing.Defaults.Model == "" && providerRequiresModel(config.Routing.Defaults.Provider)) {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
 			FieldPath: "routing.defaults",
 			Message:   "provider and model must both be configured",
@@ -29,9 +30,9 @@ func Validate(config Config) ValidationResult {
 	} else if !isKnownProvider(config.Routing.Defaults.Provider) {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
 			FieldPath: "routing.defaults.provider",
-			Message:   fmt.Sprintf("unknown provider %q (valid: claude, codex)", config.Routing.Defaults.Provider),
+			Message:   fmt.Sprintf("unknown provider %q (valid: claude, codex, dsh, opencode)", config.Routing.Defaults.Provider),
 			Severity:  DiagnosticSeverityFatal,
-			Fix:       "Set routing.defaults.provider to \"claude\" or \"codex\" in .noodle.toml.",
+			Fix:       "Set routing.defaults.provider to \"claude\", \"codex\", \"dsh\", or \"opencode\" in .noodle.toml.",
 			Code:      DiagnosticCodeProviderUnknown,
 		})
 	}
@@ -158,8 +159,18 @@ func commandLooksPath(token string) bool {
 
 func isKnownProvider(provider string) bool {
 	switch stringx.Normalize(provider) {
-	case "claude", "codex":
+	case "claude", "codex", "dsh", "opencode":
 		return true
 	}
 	return false
+}
+
+// providerRequiresModel reports whether routing.defaults.model must be set.
+// dsh and opencode select their own configured model when none is given.
+func providerRequiresModel(provider string) bool {
+	switch stringx.Normalize(provider) {
+	case "dsh", "opencode":
+		return false
+	}
+	return true
 }
