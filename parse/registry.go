@@ -39,21 +39,24 @@ var claudeLineTypes = map[string]struct{}{
 	"controlresponse":  {},
 }
 
-var dshLineTypes = map[string]struct{}{
-	"session":     {},
-	"status":      {},
-	"thinking":    {},
-	"tool_call":   {},
-	"tool_result": {},
-	"final":       {},
-}
-
+// opencodeLineTypes are `opencode run --format json` event types that no
+// other provider emits at the top level.
 var opencodeLineTypes = map[string]struct{}{
-	"tool_use":        {},
+	"message_start":   {},
 	"step_start":      {},
 	"step_finish":     {},
-	"retry":           {},
 	"background_wait": {},
+	"retry":           {},
+}
+
+// dshLineTypes are `dsh headless --json` event types that no other provider
+// emits at the top level.
+var dshLineTypes = map[string]struct{}{
+	"session":   {},
+	"status":    {},
+	"thinking":  {},
+	"tool_call": {},
+	"final":     {},
 }
 
 func NewRegistry() *Registry {
@@ -61,8 +64,9 @@ func NewRegistry() *Registry {
 		adapters: map[string]LogAdapter{
 			"claude":   ClaudeAdapter{},
 			"codex":    CodexAdapter{},
-			"dsh":      &DshAdapter{},
 			"opencode": OpencodeAdapter{},
+			"dsh":      DshAdapter{},
+			"hermes":   HermesAdapter{},
 		},
 	}
 }
@@ -98,17 +102,31 @@ func (r *Registry) ParseLine(line []byte) (string, []CanonicalEvent, error) {
 	return provider, events, nil
 }
 
-// DetectProvider picks the best adapter from a line's top-level "type".
-func DetectProvider(line []byte) (string, error) {
-	var probe struct {
-		Type string          `json:"type"`
-		Part json.RawMessage `json:"part"`
+// ParseLineForProvider parses one line with the adapter for a known provider,
+// skipping content-based detection. Providers without a registered adapter
+// fall back to auto-detection.
+func (r *Registry) ParseLineForProvider(provider string, line []byte) (string, []CanonicalEvent, error) {
+	key := strings.ToLower(strings.TrimSpace(provider))
+	if adapter, ok := r.adapters[key]; ok {
+		events, err := adapter.Parse(line)
+		if err != nil {
+			return "", nil, err
+		}
+		return key, events, nil
 	}
-	if err := json.Unmarshal(line, &probe); err != nil {
+	return r.ParseLine(line)
+}
+
+// DetectProvider picks the best adapter from a line's top-level "type",
+// using structural probes to disambiguate types shared between providers
+// (e.g. "text" appears in opencode, dsh, and hermes streams).
+func DetectProvider(line []byte) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(line, &fields); err != nil {
 		return "", fmt.Errorf("parse NDJSON line: %w", err)
 	}
 
-	lineType := strings.TrimSpace(probe.Type)
+	lineType := strings.TrimSpace(decodeStringField(fields["type"]))
 	if lineType == "" {
 		return "", fmt.Errorf("provider unresolved for line type: missing type")
 	}
@@ -116,27 +134,57 @@ func DetectProvider(line []byte) (string, error) {
 	if _, ok := codexLineTypes[lineType]; ok {
 		return "codex", nil
 	}
-	if _, ok := claudeLineTypes[lineType]; ok {
-		return "claude", nil
+	if _, ok := opencodeLineTypes[lineType]; ok {
+		return "opencode", nil
 	}
 	if _, ok := dshLineTypes[lineType]; ok {
 		return "dsh", nil
 	}
-	if _, ok := opencodeLineTypes[lineType]; ok {
+
+	// Structurally ambiguous types shared across providers.
+	_, hasPart := fields["part"]
+	if hasPart {
+		return "opencode", nil
+	}
+	switch lineType {
+	case "system":
+		// Claude system/init lines carry tool inventory; hermes init lines
+		// carry only model/session_id plus an epoch-ms timestamp.
+		if _, ok := fields["tools"]; ok {
+			return "claude", nil
+		}
+		if _, ok := fields["timestamp"]; ok {
+			return "hermes", nil
+		}
+		return "claude", nil
+	case "tool_use":
+		// opencode tool_use lines carry a "part" envelope (handled above);
+		// hermes tool_use lines carry "name".
+		return "hermes", nil
+	case "tool_result":
+		if _, ok := fields["callId"]; ok {
+			return "dsh", nil
+		}
+		return "hermes", nil
+	case "text":
+		if _, ok := fields["timestamp"]; ok {
+			return "hermes", nil
+		}
+		return "dsh", nil
+	case "result":
+		if _, ok := fields["exit_code"]; ok {
+			return "hermes", nil
+		}
+		if _, ok := fields["tokens"]; ok {
+			return "hermes", nil
+		}
+		return "claude", nil
+	case "error":
 		return "opencode", nil
 	}
 
-	// dsh and opencode both emit "text": dsh carries a top-level text string,
-	// opencode wraps the part in a "part" object.
-	if lineType == "text" {
-		if len(probe.Part) > 0 {
-			return "opencode", nil
-		}
-		return "dsh", nil
-	}
-	// Only opencode emits a top-level "error" event.
-	if lineType == "error" {
-		return "opencode", nil
+	if _, ok := claudeLineTypes[lineType]; ok {
+		return "claude", nil
 	}
 
 	// Claude transport control responses can appear with type variants across
@@ -148,4 +196,15 @@ func DetectProvider(line []byte) (string, error) {
 	}
 
 	return "", fmt.Errorf("provider unresolved for line type %q", lineType)
+}
+
+func decodeStringField(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return ""
+	}
+	return value
 }

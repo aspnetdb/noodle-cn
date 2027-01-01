@@ -5,35 +5,27 @@ import (
 	"strings"
 )
 
-// DshAdapter parses `dsh headless --json` run events (the dsh-headless
-// json-stream projection): session, status, thinking, text, tool_call,
-// tool_result, final. The terminal `final` event carries the lossless answer
-// and maps to the canonical result. One adapter instance serves one session,
-// so step usage can accumulate into the result event.
-type DshAdapter struct {
-	tokensIn  int
-	tokensOut int
-}
+// DshAdapter parses `dsh headless --json` NDJSON run events
+// (DeepSeek Harness one-shot profile). Event types: session, status
+// (phase: turn_start/step_start/step_end/turn_end), thinking, text,
+// tool_call, tool_result, final.
+type DshAdapter struct{}
 
 type dshLine struct {
 	Type     string          `json:"type"`
 	Injected json.RawMessage `json:"_ts"`
-	Text     string          `json:"text"`
 	Phase    string          `json:"phase"`
-	Reason   json.RawMessage `json:"reason"`
+	Text     string          `json:"text"`
 	Tool     string          `json:"tool"`
-	Status   string          `json:"status"`
-	Result   string          `json:"result"`
+	CallID   string          `json:"callId"`
 	Input    json.RawMessage `json:"input"`
-	Usage    *dshUsage       `json:"usage"`
+	Result   string          `json:"result"`
+	Status   string          `json:"status"`
+	Usage    json.RawMessage `json:"usage"`
+	Reason   json.RawMessage `json:"reason"`
 }
 
-type dshUsage struct {
-	InputTokens  int `json:"inputTokens"`
-	OutputTokens int `json:"outputTokens"`
-}
-
-func (a *DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
+func (DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 	var payload dshLine
 	if err := json.Unmarshal(line, &payload); err != nil {
 		return nil, err
@@ -43,138 +35,99 @@ func (a *DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 	switch payload.Type {
 	case "session":
 		return []CanonicalEvent{{
-			Provider:  "dsh",
 			Type:      EventInit,
 			Message:   "dsh session started",
 			Timestamp: ts,
 		}}, nil
+	case "status":
+		switch payload.Phase {
+		case "turn_end":
+			kind := extractStringField(payload.Reason, "kind")
+			if kind == "" || kind == "completed" {
+				event := CanonicalEvent{
+					Type:      EventResult,
+					Message:   "turn complete",
+					Timestamp: ts,
+				}
+				event.TokensIn, event.TokensOut = extractDshUsage(payload.Usage)
+				return []CanonicalEvent{event}, nil
+			}
+			return []CanonicalEvent{{
+				Type:      EventError,
+				Message:   "turn ended: " + kind,
+				Timestamp: ts,
+			}}, nil
+		default:
+			// turn_start/step_start/step_end are progress markers.
+			return nil, nil
+		}
 	case "text":
 		text := strings.TrimSpace(payload.Text)
 		if text == "" {
 			return nil, nil
 		}
 		return []CanonicalEvent{{
-			Provider:  "dsh",
 			Type:      EventAction,
 			Message:   "text:" + text,
 			Timestamp: ts,
 		}}, nil
-	case "thinking":
-		text := strings.TrimSpace(payload.Text)
-		if text == "" {
-			return nil, nil
-		}
-		return []CanonicalEvent{{
-			Provider:  "dsh",
-			Type:      EventAction,
-			Message:   "thinking:" + truncateSummary(text),
-			Timestamp: ts,
-		}}, nil
 	case "tool_call":
 		return []CanonicalEvent{{
-			Provider:  "dsh",
 			Type:      EventAction,
-			Message:   summarizeDshToolCall(payload.Tool, payload.Input),
+			Message:   summarizeClaudeToolUse(payload.Tool, payload.Input),
 			Timestamp: ts,
 		}}, nil
 	case "tool_result":
-		text := strings.TrimSpace(payload.Result)
-		if payload.Status == "error" {
-			return []CanonicalEvent{{
-				Provider:  "dsh",
-				Type:      EventError,
-				Message:   "tool_result: " + truncateSummary(text),
-				Timestamp: ts,
-			}}, nil
-		}
-		if text == "" {
-			return nil, nil
-		}
-		return []CanonicalEvent{{
-			Provider:  "dsh",
-			Type:      EventAction,
-			Message:   "tool_result:" + truncateSummary(text),
-			Timestamp: ts,
-		}}, nil
-	case "status":
-		if payload.Usage != nil {
-			a.tokensIn += payload.Usage.InputTokens
-			a.tokensOut += payload.Usage.OutputTokens
-		}
-		switch payload.Phase {
-		case "turn_start":
-			return []CanonicalEvent{{
-				Provider:  "dsh",
-				Type:      EventAction,
-				Message:   "text:turn started",
-				Timestamp: ts,
-			}}, nil
-		case "turn_end":
-			message := "text:turn ended"
-			if reason := dshReasonText(payload.Reason); reason != "" {
-				message += " (" + reason + ")"
+		if strings.EqualFold(strings.TrimSpace(payload.Status), "error") {
+			result := strings.TrimSpace(payload.Result)
+			if result == "" {
+				result = "tool failed"
+			}
+			tool := strings.TrimSpace(payload.Tool)
+			if tool == "" {
+				tool = "tool"
 			}
 			return []CanonicalEvent{{
-				Provider:  "dsh",
-				Type:      EventAction,
-				Message:   message,
+				Type:      EventError,
+				Message:   tool + ": " + truncateForEventMessage(result),
 				Timestamp: ts,
 			}}, nil
 		}
 		return nil, nil
 	case "final":
 		return []CanonicalEvent{{
-			Provider:  "dsh",
-			Type:      EventResult,
-			Message:   "turn complete",
+			Type:      EventComplete,
+			Message:   "run complete",
 			Timestamp: ts,
-			TokensIn:  a.tokensIn,
-			TokensOut: a.tokensOut,
 		}}, nil
 	default:
+		// thinking and unknown types carry no canonical activity.
 		return nil, nil
 	}
 }
 
-// dshReasonText reads a turn_end reason: older projections emit a string,
-// the current headless runtime emits {"kind":"completed"}.
-func dshReasonText(raw json.RawMessage) string {
+// extractDshUsage reads the {inputTokens, outputTokens} usage object that
+// dsh attaches to step_end/turn_end status events.
+func extractDshUsage(raw json.RawMessage) (int, int) {
 	if len(raw) == 0 {
-		return ""
+		return 0, 0
 	}
-	var text string
-	if err := json.Unmarshal(raw, &text); err == nil {
-		return strings.TrimSpace(text)
+	var usage struct {
+		InputTokens  int `json:"inputTokens"`
+		OutputTokens int `json:"outputTokens"`
 	}
-	var obj struct {
-		Kind string `json:"kind"`
+	if err := json.Unmarshal(raw, &usage); err != nil {
+		return 0, 0
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil {
-		return strings.TrimSpace(obj.Kind)
-	}
-	return ""
+	return usage.InputTokens, usage.OutputTokens
 }
 
-func summarizeDshToolCall(tool string, input json.RawMessage) string {
-	tool = strings.TrimSpace(tool)
-	if tool == "" {
-		tool = "tool"
-	}
-	detail := strings.TrimSpace(string(input))
-	if detail == "" || detail == "null" {
-		return tool
-	}
-	return tool + " " + truncateSummary(detail)
-}
-
-// truncateSummary keeps canonical feed messages readable; dsh already bounds
-// projected strings at 8KiB, this caps the summary shown in the event feed.
-func truncateSummary(text string) string {
-	const max = 500
-	if len(text) <= max {
+// truncateForEventMessage caps long tool output so one canonical event stays
+// readable in the UI and event log.
+func truncateForEventMessage(text string) string {
+	const limit = 2000
+	if len(text) <= limit {
 		return text
 	}
-	return text[:max] + "…"
+	return text[:limit] + "..."
 }
-
-var _ LogAdapter = (*DshAdapter)(nil)

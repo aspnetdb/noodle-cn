@@ -18,28 +18,28 @@ type processSession struct {
 }
 
 type processSessionConfig struct {
-	id                  string
-	process             *ProcessHandle
-	eventWriter         *event.EventWriter
-	canonicalPath       string
-	stampedPath         string
-	prompt              string
-	warnings            []string
-	controller          *claudeController // nil for non-steerable sessions
-	sink                SessionEventSink
-	completeOnCleanExit bool
+	id            string
+	process       *ProcessHandle
+	eventWriter   *event.EventWriter
+	canonicalPath string
+	stampedPath   string
+	prompt        string
+	provider      string
+	warnings      []string
+	controller    *claudeController // nil for non-steerable sessions
+	sink          SessionEventSink
 }
 
 func newProcessSession(cfg processSessionConfig) *processSession {
 	return &processSession{
 		sessionBase: newSessionBase(sessionBaseConfig{
-			id:                  cfg.id,
-			eventWriter:         cfg.eventWriter,
-			stampedPath:         cfg.stampedPath,
-			canonicalPath:       cfg.canonicalPath,
-			prompt:              cfg.prompt,
-			sink:                cfg.sink,
-			completeOnCleanExit: cfg.completeOnCleanExit,
+			id:            cfg.id,
+			eventWriter:   cfg.eventWriter,
+			stampedPath:   cfg.stampedPath,
+			canonicalPath: cfg.canonicalPath,
+			prompt:        cfg.prompt,
+			provider:      cfg.provider,
+			sink:          cfg.sink,
 		}),
 		process:    cfg.process,
 		controller: cfg.controller,

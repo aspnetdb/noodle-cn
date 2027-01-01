@@ -81,6 +81,12 @@ func buildBootstrapPrompt(provider string) string {
 		historyDirs = "`.codex/` (and `.claude/` if it exists)"
 	case "claude":
 		historyDirs = "`.claude/` (and `.codex/` if it exists)"
+	case "opencode":
+		historyDirs = "`.opencode/` and/or `AGENTS.md` if they exist"
+	case "dsh":
+		historyDirs = "`AGENTS.md` if it exists"
+	case "hermes":
+		historyDirs = "`AGENTS.md` and/or `SOUL.md` if they exist"
 	default:
 		historyDirs = "`.claude/` and/or `.codex/` if they exist"
 	}

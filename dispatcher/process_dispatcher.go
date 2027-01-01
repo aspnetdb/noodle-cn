@@ -102,11 +102,10 @@ func (d *ProcessDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 		canonicalPath: canonicalPath,
 		stampedPath:   stampedPath,
 		prompt:        req.Prompt,
+		provider:      req.Provider,
 		warnings:      skillBundle.Warnings,
 		controller:    controller,
 		sink:          d.sink,
-		// opencode run ends with an exit code, not a terminal result event.
-		completeOnCleanExit: stringx.Normalize(req.Provider) == "opencode",
 	})
 	session.start(ctx)
 	return session, nil
@@ -200,13 +199,12 @@ func (d *ProcessDispatcher) startSessionProcess(
 
 // configureStdin sets up stdin handling for the started process. For Claude,
 // creates a controller that owns stdin for live steering and sends the prompt
-// as the first stream-json user message. For non-steerable providers (codex,
-// dsh, opencode), writes the prompt to stdin and closes it.
+// as the first stream-json user message. For one-shot providers (codex,
+// opencode, dsh, hermes), writes the prompt to stdin and closes it.
 func (d *ProcessDispatcher) configureStdin(
 	ctx context.Context, process *ProcessHandle, provider, composedPrompt string,
 ) (*claudeController, error) {
-	switch stringx.Normalize(provider) {
-	case "codex", "dsh", "opencode":
+	if isOneShotStdinProvider(stringx.Normalize(provider)) {
 		go func() {
 			_, _ = io.WriteString(process.Stdin(), composedPrompt)
 			_ = process.Stdin().Close()
@@ -238,13 +236,18 @@ func (d *ProcessDispatcher) buildCmd(req DispatchRequest, systemPrompt string) (
 		args = append(args, extraArgs...)
 		return exec.Command(binary, args...), nil
 
-	case "dsh":
-		args := dshBaseArgs()
+	case "opencode":
+		args := opencodeBaseArgs(req)
 		args = append(args, extraArgs...)
 		return exec.Command(binary, args...), nil
 
-	case "opencode":
-		args := opencodeBaseArgs(req)
+	case "dsh":
+		args := dshBaseArgs(req)
+		args = append(args, extraArgs...)
+		return exec.Command(binary, args...), nil
+
+	case "hermes":
+		args := hermesBaseArgs(req)
 		args = append(args, extraArgs...)
 		return exec.Command(binary, args...), nil
 
@@ -271,54 +274,38 @@ func (d *ProcessDispatcher) buildCustomRuntimeCmd(req DispatchRequest, runtimeCm
 	return exec.Command("sh", "-c", resolved), nil
 }
 
-func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
+// providerConfigFor returns the per-provider config and binary name for a
+// provider. Unknown providers fall back to the claude defaults, matching
+// buildCmd's default branch.
+func (d *ProcessDispatcher) providerConfigFor(provider string) (ProviderConfig, string) {
 	switch stringx.Normalize(provider) {
 	case "codex":
-		if path := strings.TrimSpace(d.providerConfigs.Codex.Path); path != "" {
-			candidate := filepath.Join(filex.ExpandHome(path), "codex")
-			if _, err := os.Stat(candidate); err == nil {
-				return candidate
-			}
-		}
-		return "codex"
-	case "dsh":
-		if path := strings.TrimSpace(d.providerConfigs.Dsh.Path); path != "" {
-			candidate := filepath.Join(filex.ExpandHome(path), "dsh")
-			if _, err := os.Stat(candidate); err == nil {
-				return candidate
-			}
-		}
-		return "dsh"
+		return d.providerConfigs.Codex, "codex"
 	case "opencode":
-		if path := strings.TrimSpace(d.providerConfigs.Opencode.Path); path != "" {
-			candidate := filepath.Join(filex.ExpandHome(path), "opencode")
-			if _, err := os.Stat(candidate); err == nil {
-				return candidate
-			}
-		}
-		return "opencode"
+		return d.providerConfigs.Opencode, "opencode"
+	case "dsh":
+		return d.providerConfigs.Dsh, "dsh"
+	case "hermes":
+		return d.providerConfigs.Hermes, "hermes"
 	default:
-		if path := strings.TrimSpace(d.providerConfigs.Claude.Path); path != "" {
-			candidate := filepath.Join(filex.ExpandHome(path), "claude")
-			if _, err := os.Stat(candidate); err == nil {
-				return candidate
-			}
-		}
-		return "claude"
+		return d.providerConfigs.Claude, "claude"
 	}
 }
 
-func (d *ProcessDispatcher) resolveExtraArgs(provider string) []string {
-	switch stringx.Normalize(provider) {
-	case "codex":
-		return d.providerConfigs.Codex.Args
-	case "dsh":
-		return d.providerConfigs.Dsh.Args
-	case "opencode":
-		return d.providerConfigs.Opencode.Args
-	default:
-		return d.providerConfigs.Claude.Args
+func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
+	config, binary := d.providerConfigFor(stringx.Normalize(provider))
+	if path := strings.TrimSpace(config.Path); path != "" {
+		candidate := filepath.Join(filex.ExpandHome(path), binary)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
 	}
+	return binary
+}
+
+func (d *ProcessDispatcher) resolveExtraArgs(provider string) []string {
+	config, _ := d.providerConfigFor(stringx.Normalize(provider))
+	return config.Args
 }
 
 // drainToFile reads from r and writes to the named file.

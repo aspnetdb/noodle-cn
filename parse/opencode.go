@@ -2,14 +2,13 @@ package parse
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
-	"time"
 )
 
-// OpencodeAdapter parses `opencode run --format json` events: step_start,
-// text, reasoning, tool_use, step_finish, retry, background_wait, error.
-// opencode run has no terminal result event — the process exit code closes
-// the session (see sessionBase.completeOnCleanExit).
+// OpencodeAdapter parses `opencode run --format json` NDJSON events.
+// Each line carries {"type": <event>, "timestamp": <epoch ms>, "sessionID": ..., "part": {...}}
+// with the payload nested under "part" (except error/retry lines).
 type OpencodeAdapter struct{}
 
 type opencodeLine struct {
@@ -19,17 +18,17 @@ type opencodeLine struct {
 	Part      json.RawMessage `json:"part"`
 	Error     json.RawMessage `json:"error"`
 	Attempt   int             `json:"attempt"`
-	Jobs      json.RawMessage `json:"jobs"`
 }
 
 type opencodePart struct {
-	Type   string          `json:"type"`
-	Text   string          `json:"text"`
-	Tool   string          `json:"tool"`
-	Reason string          `json:"reason"`
-	Cost   float64         `json:"cost"`
-	State  json.RawMessage `json:"state"`
-	Tokens *opencodeTokens `json:"tokens"`
+	Type   string             `json:"type"`
+	Text   string             `json:"text"`
+	Tool   string             `json:"tool"`
+	Reason string             `json:"reason"`
+	Cost   float64            `json:"cost"`
+	Tokens *opencodeTokens    `json:"tokens"`
+	State  *opencodeToolState `json:"state"`
+	Time   *opencodePartTime  `json:"time"`
 }
 
 type opencodeTokens struct {
@@ -38,14 +37,16 @@ type opencodeTokens struct {
 }
 
 type opencodeToolState struct {
-	Status string `json:"status"`
-	Output string `json:"output"`
-	Error  string `json:"error"`
+	Status string          `json:"status"`
+	Input  json.RawMessage `json:"input"`
+	Output string          `json:"output"`
+	Error  string          `json:"error"`
+	Title  string          `json:"title"`
 }
 
-type opencodeError struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
+type opencodePartTime struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
 }
 
 func (OpencodeAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
@@ -54,133 +55,112 @@ func (OpencodeAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 		return nil, err
 	}
 
-	ts := parseTimestamp(parseTimestampField(payload.Injected), parseOpencodeEpoch(payload.Timestamp))
+	ts := parseTimestamp(parseTimestampField(payload.Injected), "")
+	if ts.IsZero() {
+		ts = parseAnyTimestamp(payload.Timestamp)
+	}
 	switch payload.Type {
-	case "step_start":
+	case "message_start":
 		return []CanonicalEvent{{
-			Provider:  "opencode",
 			Type:      EventInit,
 			Message:   "opencode session started",
 			Timestamp: ts,
 		}}, nil
-	case "text", "reasoning":
-		var part opencodePart
-		if err := json.Unmarshal(payload.Part, &part); err != nil {
+	case "text":
+		part := decodeOpencodePart(payload.Part)
+		// Text parts stream as they grow; only the finalized part (time.end
+		// set) carries the committed text, mirroring the claude adapter which
+		// emits one action per committed assistant text block.
+		if part == nil || part.Time == nil || part.Time.End == 0 {
 			return nil, nil
 		}
 		text := strings.TrimSpace(part.Text)
 		if text == "" {
 			return nil, nil
 		}
-		prefix := "text:"
-		if payload.Type == "reasoning" {
-			prefix = "thinking:"
-		}
 		return []CanonicalEvent{{
-			Provider:  "opencode",
 			Type:      EventAction,
-			Message:   prefix + truncateSummary(text),
+			Message:   "text:" + text,
 			Timestamp: ts,
 		}}, nil
 	case "tool_use":
-		return parseOpencodeToolUse(payload.Part, ts)
+		part := decodeOpencodePart(payload.Part)
+		if part == nil || part.State == nil {
+			return nil, nil
+		}
+		switch part.State.Status {
+		case "completed":
+			return []CanonicalEvent{{
+				Type:      EventAction,
+				Message:   summarizeClaudeToolUse(part.Tool, part.State.Input),
+				Timestamp: ts,
+			}}, nil
+		case "error":
+			message := strings.TrimSpace(part.State.Error)
+			if message == "" {
+				message = "tool failed"
+			}
+			return []CanonicalEvent{{
+				Type:      EventError,
+				Message:   strings.TrimSpace(part.Tool + ": " + message),
+				Timestamp: ts,
+			}}, nil
+		default:
+			// pending/running states are intermediate updates.
+			return nil, nil
+		}
 	case "step_finish":
-		var part opencodePart
-		if err := json.Unmarshal(payload.Part, &part); err != nil {
+		part := decodeOpencodePart(payload.Part)
+		if part != nil && strings.EqualFold(strings.TrimSpace(part.Reason), "tool-calls") {
+			// Intermediate step: the agent will continue with tool results.
+			// Emitting a Result here would mark the session terminal and the
+			// meta-repair watchdog would kill the still-running process.
 			return nil, nil
 		}
 		event := CanonicalEvent{
-			Provider:  "opencode",
-			Type:      EventAction,
-			Message:   "text:step finished",
+			Type:      EventResult,
+			Message:   "step complete",
 			Timestamp: ts,
-			CostUSD:   part.Cost,
 		}
-		if strings.TrimSpace(part.Reason) != "" {
-			event.Message += " (" + part.Reason + ")"
-		}
-		if part.Tokens != nil {
-			event.TokensIn = part.Tokens.Input
-			event.TokensOut = part.Tokens.Output
+		if part != nil {
+			event.CostUSD = part.Cost
+			if part.Tokens != nil {
+				event.TokensIn = part.Tokens.Input
+				event.TokensOut = part.Tokens.Output
+			}
 		}
 		return []CanonicalEvent{event}, nil
 	case "error":
-		var detail opencodeError
-		_ = json.Unmarshal(payload.Error, &detail)
-		message := strings.TrimSpace(detail.Message)
+		message := extractFlexibleMessage(payload.Error)
 		if message == "" {
 			message = "opencode run failed"
 		}
 		return []CanonicalEvent{{
-			Provider:  "opencode",
 			Type:      EventError,
 			Message:   message,
 			Timestamp: ts,
 		}}, nil
 	case "retry":
-		var detail opencodeError
-		_ = json.Unmarshal(payload.Error, &detail)
+		message := extractFlexibleMessage(payload.Error)
 		return []CanonicalEvent{{
-			Provider:  "opencode",
 			Type:      EventAction,
-			Message:   "text:retrying: " + truncateSummary(detail.Message),
-			Timestamp: ts,
-		}}, nil
-	case "background_wait":
-		var jobs []json.RawMessage
-		_ = json.Unmarshal(payload.Jobs, &jobs)
-		return []CanonicalEvent{{
-			Provider:  "opencode",
-			Type:      EventAction,
-			Message:   "text:waiting for background jobs",
+			Message:   fmt.Sprintf("text:retrying (attempt %d): %s", payload.Attempt, message),
 			Timestamp: ts,
 		}}, nil
 	default:
+		// step_start, reasoning, background_wait and any future event types
+		// are stamped raw but carry no canonical activity.
 		return nil, nil
 	}
 }
 
-func parseOpencodeToolUse(raw json.RawMessage, ts time.Time) ([]CanonicalEvent, error) {
+func decodeOpencodePart(raw json.RawMessage) *opencodePart {
+	if len(raw) == 0 {
+		return nil
+	}
 	var part opencodePart
 	if err := json.Unmarshal(raw, &part); err != nil {
-		return nil, nil
+		return nil
 	}
-	var state opencodeToolState
-	_ = json.Unmarshal(part.State, &state)
-	tool := strings.TrimSpace(part.Tool)
-	if tool == "" {
-		tool = "tool"
-	}
-	if state.Status == "error" {
-		return []CanonicalEvent{{
-			Provider:  "opencode",
-			Type:      EventError,
-			Message:   tool + ": " + truncateSummary(state.Error),
-			Timestamp: ts,
-		}}, nil
-	}
-	message := tool
-	if output := strings.TrimSpace(state.Output); output != "" {
-		message += " " + truncateSummary(output)
-	}
-	return []CanonicalEvent{{
-		Provider:  "opencode",
-		Type:      EventAction,
-		Message:   message,
-		Timestamp: ts,
-	}}, nil
+	return &part
 }
-
-// parseOpencodeEpoch reads opencode's numeric millisecond timestamps.
-func parseOpencodeEpoch(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var ms int64
-	if err := json.Unmarshal(raw, &ms); err != nil || ms <= 0 {
-		return ""
-	}
-	return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
-}
-
-var _ LogAdapter = OpencodeAdapter{}

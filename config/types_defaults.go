@@ -53,8 +53,9 @@ type ProviderConfig struct {
 type AgentsConfig struct {
 	Claude   ProviderConfig `toml:"claude"`
 	Codex    ProviderConfig `toml:"codex"`
-	Dsh      ProviderConfig `toml:"dsh"`
 	Opencode ProviderConfig `toml:"opencode"`
+	Dsh      ProviderConfig `toml:"dsh"`
+	Hermes   ProviderConfig `toml:"hermes"`
 }
 
 // RuntimeConfig controls the default runtime for spawned cook sessions.

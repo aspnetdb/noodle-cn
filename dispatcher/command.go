@@ -57,32 +57,71 @@ func codexBaseArgs(req DispatchRequest) []string {
 	return args
 }
 
-// dshBaseArgs returns the canonical DeepSeek Harness headless flags. The task
-// arrives on stdin ("-" argument); dsh selects its own configured model, so
-// req.Model is informational only.
-func dshBaseArgs() []string {
-	return []string{"headless", "--json", "-"}
-}
-
-// opencodeBaseArgs returns the canonical OpenCode non-interactive flags. The
-// prompt arrives on stdin; --auto approves permissions the way Claude's
-// bypassPermissions and Codex's bypass flag do for their CLIs.
+// opencodeBaseArgs returns the canonical OpenCode CLI flags for a dispatch
+// request. The prompt travels over stdin (message argument omitted) and the
+// run streams NDJSON part events via --format json. --auto approves
+// permissions that are not explicitly denied, matching the autonomous cook
+// contract. Callers prepend the binary path and append site-specific extras.
 func opencodeBaseArgs(req DispatchRequest) []string {
-	args := []string{"run", "--format", "json", "--auto"}
+	args := []string{
+		"run",
+		"--format", "json",
+		"--auto",
+	}
 	if strings.TrimSpace(req.Model) != "" {
 		args = append(args, "--model", req.Model)
 	}
 	return args
 }
 
-// dispatchRequiresModel reports whether a provider needs an explicit model.
-// dsh and opencode fall back to their own configured model when none is set.
-func dispatchRequiresModel(provider string) bool {
-	switch stringx.Normalize(provider) {
-	case "dsh", "opencode":
-		return false
+// dshBaseArgs returns the canonical DeepSeek Harness (dsh) headless flags for
+// a dispatch request. The task travels over stdin via the "-" positional and
+// --json projects the run as newline-delimited events. dsh resolves its model
+// from the booted profile, so req.Model is not passed through. Callers prepend
+// the binary path and append site-specific extras.
+func dshBaseArgs(req DispatchRequest) []string {
+	return []string{
+		"headless",
+		"--json",
+		"-",
 	}
-	return true
+}
+
+// hermesBaseArgs returns the canonical Hermes Agent flags for a dispatch
+// request. The query travels over stdin via --query-file -, --oneshot answers
+// and exits, and --format stream-json emits the orchestrator event protocol.
+// --yolo and --accept-hooks bypass approval prompts that a headless cook
+// cannot answer. Callers prepend the binary path and append site-specific extras.
+func hermesBaseArgs(req DispatchRequest) []string {
+	args := []string{
+		"chat",
+		"--format", "stream-json",
+		"--query-file", "-",
+		"--oneshot",
+		"--yolo",
+		"--accept-hooks",
+	}
+	if strings.TrimSpace(req.Model) != "" {
+		args = append(args, "-m", req.Model)
+	}
+	if strings.TrimSpace(req.ReasoningLevel) != "" {
+		args = append(args, "--reasoning", req.ReasoningLevel)
+	}
+	if req.MaxTurns > 0 {
+		args = append(args, "--max-turns", strconv.Itoa(req.MaxTurns))
+	}
+	return args
+}
+
+// isOneShotStdinProvider reports whether the provider consumes its prompt
+// from stdin and streams NDJSON events until exit, with no interactive
+// steering channel (unlike claude's bidirectional stream-json controller).
+func isOneShotStdinProvider(provider string) bool {
+	switch provider {
+	case "codex", "opencode", "dsh", "hermes":
+		return true
+	}
+	return false
 }
 
 func generateSessionID(name string) (string, error) {
@@ -120,13 +159,9 @@ func resolveTemplateVars(tmpl string, vars map[string]string) string {
 
 func buildDispatchEnv(req DispatchRequest) []string {
 	env := make([]string, 0, len(os.Environ())+len(req.EnvVars)+4)
-	isDsh := stringx.Normalize(req.Provider) == "dsh"
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.EqualFold(key, "CLAUDECODE") {
-			continue
-		}
-		if isDsh && strings.EqualFold(key, "DSH_PERMISSION_MODE") {
 			continue
 		}
 		env = append(env, entry)
@@ -138,12 +173,15 @@ func buildDispatchEnv(req DispatchRequest) []string {
 	if req.ReasoningLevel != "" {
 		env = append(env, "NOODLE_REASONING_LEVEL="+req.ReasoningLevel)
 	}
-	if isDsh {
-		// dsh headless sandboxes writes to the session cwd by default; a
-		// linked worktree's git dir lives in the primary checkout, so commits
-		// need full access. Mirrors Claude bypassPermissions / Codex bypass.
-		// req.EnvVars below can still override this.
-		env = append(env, "DSH_PERMISSION_MODE=danger-full-access")
+	if stringx.Normalize(req.Provider) == "dsh" {
+		// dsh confines its tools to a workspace-write sandbox rooted at the
+		// session cwd by default. Noodle worktrees keep their git admin dir
+		// in the parent checkout, so commits inside a worktree need the full
+		// bypass — the dsh parity of claude/codex danger flags. An explicit
+		// DSH_PERMISSION_MODE in the environment or request wins.
+		if _, requested := req.EnvVars["DSH_PERMISSION_MODE"]; !requested && os.Getenv("DSH_PERMISSION_MODE") == "" {
+			env = append(env, "DSH_PERMISSION_MODE=danger-full-access")
+		}
 	}
 	for key, value := range req.EnvVars {
 		key = strings.TrimSpace(key)
@@ -158,18 +196,23 @@ func buildDispatchEnv(req DispatchRequest) []string {
 func composePrompts(provider, requestPrompt, preamble, skillSystemPrompt string) (systemPrompt, finalPrompt string) {
 	finalPrompt = requestPrompt
 	fullSystemPrompt := stringx.JoinNonEmpty("\n\n", preamble, skillSystemPrompt)
-	if strings.EqualFold(provider, "claude") {
+	switch stringx.Normalize(provider) {
+	case "claude":
 		systemPrompt = fullSystemPrompt
 		return systemPrompt, finalPrompt
-	}
-	// Codex loads skills natively via Skill(name) — only inline the preamble.
-	if strings.EqualFold(provider, "codex") && strings.TrimSpace(preamble) != "" {
-		finalPrompt = requestPrompt + "\n\n---\n\n" + preamble
-	}
-	// dsh headless and opencode run take one task text with no system-prompt
-	// channel — inline the preamble and the full skill instructions.
-	if strings.EqualFold(provider, "dsh") || strings.EqualFold(provider, "opencode") {
-		finalPrompt = stringx.JoinNonEmpty("\n\n---\n\n", requestPrompt, preamble, skillSystemPrompt)
+	case "codex":
+		// Codex loads skills natively via Skill(name) — only inline the preamble.
+		if strings.TrimSpace(preamble) != "" {
+			finalPrompt = requestPrompt + "\n\n---\n\n" + preamble
+		}
+		return systemPrompt, finalPrompt
+	case "opencode", "dsh", "hermes":
+		// No system-prompt channel on these CLIs — inline the preamble and
+		// the resolved skill bundle so the cook sees its full contract.
+		if strings.TrimSpace(fullSystemPrompt) != "" {
+			finalPrompt = requestPrompt + "\n\n---\n\n" + fullSystemPrompt
+		}
+		return systemPrompt, finalPrompt
 	}
 	return systemPrompt, finalPrompt
 }

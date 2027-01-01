@@ -56,3 +56,24 @@ func parseTimestampField(raw json.RawMessage) string {
 
 	return ""
 }
+
+// parseAnyTimestamp resolves a provider-native timestamp field that may be
+// an RFC3339 string (claude, codex) or epoch milliseconds (opencode,
+// hermes). It is only used as a fallback when the injected _ts stamp is
+// absent, such as when parsing raw captured provider logs.
+func parseAnyTimestamp(raw json.RawMessage) time.Time {
+	if len(raw) == 0 {
+		return time.Time{}
+	}
+
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return parseRFC3339(text)
+	}
+
+	var millis int64
+	if err := json.Unmarshal(raw, &millis); err == nil && millis > 0 {
+		return time.UnixMilli(millis).UTC()
+	}
+	return time.Time{}
+}

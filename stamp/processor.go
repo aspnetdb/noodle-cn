@@ -14,7 +14,10 @@ import (
 
 // Processor stamps NDJSON lines and emits canonical sidecar events.
 type Processor struct {
-	Registry     *parse.Registry
+	Registry *parse.Registry
+	// Provider, when set, selects the parse adapter directly instead of
+	// detecting it from line content.
+	Provider     string
 	Now          func() time.Time
 	MaxLineBytes int
 }
@@ -102,7 +105,13 @@ func (p *Processor) ProcessLine(line []byte) ([]byte, []parse.CanonicalEvent, er
 		return nil, nil, err
 	}
 
-	provider, events, err := p.Registry.ParseLine(stampedLine)
+	var provider string
+	var events []parse.CanonicalEvent
+	if strings.TrimSpace(p.Provider) != "" {
+		provider, events, err = p.Registry.ParseLineForProvider(p.Provider, stampedLine)
+	} else {
+		provider, events, err = p.Registry.ParseLine(stampedLine)
+	}
 	if err != nil {
 		return stampedLine, []parse.CanonicalEvent{{
 			Type:      parse.EventError,

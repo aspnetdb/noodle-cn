@@ -119,6 +119,7 @@ func (d *SpritesDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 		canonicalPath: canonicalPath,
 		eventWriter:   eventWriter,
 		prompt:        req.Prompt,
+		provider:      req.Provider,
 		warnings:      skillBundle.Warnings,
 		remoteURL:     remoteURL,
 		sink:          d.sink,
@@ -226,9 +227,7 @@ func (d *SpritesDispatcher) buildSpriteCommand(
 	case "", "claude":
 		agentArgs = buildSpriteClaudeArgs(req, systemPrompt)
 	default:
-		// dsh and opencode run on the local process runtime only; sprite
-		// images do not ship those CLIs.
-		return nil, nil, fmt.Errorf("provider %q not available on sprites runtime", req.Provider)
+		return nil, nil, fmt.Errorf("sprites runtime supports claude and codex providers only, got %q", req.Provider)
 	}
 
 	quotedArgs := make([]string, len(agentArgs))

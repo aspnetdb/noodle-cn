@@ -22,6 +22,7 @@ type spritesSessionConfig struct {
 	canonicalPath string
 	eventWriter   *event.EventWriter
 	prompt        string
+	provider      string
 	warnings      []string
 	remoteURL     string
 	sink          SessionEventSink
@@ -47,6 +48,7 @@ func newSpritesSession(cfg spritesSessionConfig) *spritesSession {
 			stampedPath:   cfg.stampedPath,
 			canonicalPath: cfg.canonicalPath,
 			prompt:        cfg.prompt,
+			provider:      cfg.provider,
 			sink:          cfg.sink,
 		}),
 		sprite:        cfg.sprite,

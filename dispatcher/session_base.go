@@ -48,6 +48,7 @@ type sessionBase struct {
 
 	prompt       string
 	promptLogged bool
+	provider     string
 	sink         SessionEventSink
 
 	trackerMu   sync.Mutex
@@ -56,37 +57,33 @@ type sessionBase struct {
 	sawResult   bool
 	sawComplete bool
 
-	// completeOnCleanExit marks providers whose CLI emits no terminal result
-	// event (opencode run): a zero exit code completes the session.
-	completeOnCleanExit bool
-
 	lastHeartbeat time.Time
 }
 
 // sessionBaseConfig holds the common fields needed to initialize a sessionBase.
 type sessionBaseConfig struct {
-	id                  string
-	eventWriter         *event.EventWriter
-	stampedPath         string
-	canonicalPath       string
-	prompt              string
-	sink                SessionEventSink
-	completeOnCleanExit bool
+	id            string
+	eventWriter   *event.EventWriter
+	stampedPath   string
+	canonicalPath string
+	prompt        string
+	provider      string
+	sink          SessionEventSink
 }
 
 func newSessionBase(cfg sessionBaseConfig) sessionBase {
 	return sessionBase{
-		id:                  cfg.id,
-		eventWriter:         cfg.eventWriter,
-		stampedPath:         cfg.stampedPath,
-		canonicalPath:       cfg.canonicalPath,
-		prompt:              cfg.prompt,
-		sink:                cfg.sink,
-		completeOnCleanExit: cfg.completeOnCleanExit,
-		status:              "running",
-		done:                make(chan struct{}),
-		events:              make(chan SessionEvent, 32),
-		streamDone:          make(chan struct{}),
+		id:            cfg.id,
+		eventWriter:   cfg.eventWriter,
+		stampedPath:   cfg.stampedPath,
+		canonicalPath: cfg.canonicalPath,
+		prompt:        cfg.prompt,
+		provider:      strings.ToLower(strings.TrimSpace(cfg.provider)),
+		sink:          cfg.sink,
+		status:        "running",
+		done:          make(chan struct{}),
+		events:        make(chan SessionEvent, 32),
+		streamDone:    make(chan struct{}),
 	}
 }
 
@@ -249,10 +246,6 @@ func (s *sessionBase) resolveOutcome(exitCode int, ctxCancelled bool) SessionOut
 	case sawComplete || sawResult:
 		outcome.Status = StatusCompleted
 		outcome.Reason = "completion event observed"
-	case s.completeOnCleanExit && exitCode == 0 && !ctxCancelled:
-		outcome.Status = StatusCompleted
-		outcome.Reason = "clean exit (provider emits no terminal result event)"
-		outcome.HasDeliverable = true
 	case ctxCancelled:
 		outcome.Status = StatusCancelled
 		outcome.Reason = "context cancelled before completion"
@@ -322,6 +315,7 @@ func (s *sessionBase) processStream(ctx context.Context, stdout io.Reader, inter
 	defer canonicalFile.Close()
 
 	processor := stamp.NewProcessor()
+	processor.Provider = s.provider
 	if err := processor.Process(ctx, stdout, stampedFile, io.MultiWriter(canonicalFile, interceptor)); err != nil {
 		if ctx.Err() == nil {
 			s.publish(SessionEvent{Type: "warning", Message: "process stream: " + err.Error(), Timestamp: nowUTC()})

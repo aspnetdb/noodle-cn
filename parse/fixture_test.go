@@ -63,8 +63,14 @@ func adapterForFixture(t *testing.T, fixtureName string) LogAdapter {
 		return ClaudeAdapter{}
 	case strings.HasPrefix(name, "codex"):
 		return CodexAdapter{}
+	case strings.HasPrefix(name, "opencode"):
+		return OpencodeAdapter{}
+	case strings.HasPrefix(name, "dsh"):
+		return DshAdapter{}
+	case strings.HasPrefix(name, "hermes"):
+		return HermesAdapter{}
 	default:
-		t.Fatalf("fixture %s must start with claude or codex", fixtureName)
+		t.Fatalf("fixture %s must start with a known provider prefix", fixtureName)
 		return nil
 	}
 }

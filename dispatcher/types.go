@@ -19,8 +19,9 @@ type ProviderConfig struct {
 type ProviderConfigs struct {
 	Claude   ProviderConfig
 	Codex    ProviderConfig
-	Dsh      ProviderConfig
 	Opencode ProviderConfig
+	Dsh      ProviderConfig
+	Hermes   ProviderConfig
 }
 
 // DispatchRequest defines one session launch.
@@ -56,7 +57,7 @@ func (r DispatchRequest) Validate() error {
 	if strings.TrimSpace(r.Provider) == "" {
 		return fmt.Errorf("provider not set")
 	}
-	if strings.TrimSpace(r.Model) == "" && dispatchRequiresModel(r.Provider) {
+	if strings.TrimSpace(r.Model) == "" {
 		return fmt.Errorf("model not set")
 	}
 	if strings.TrimSpace(r.WorktreePath) == "" {
