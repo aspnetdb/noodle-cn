@@ -1,3 +1,21 @@
+## [0.2.0-cn.1](https://github.com/aspnetdb/noodle-cn/releases/tag/v0.2.0-cn.1) (2027-01-01)
+
+Fork of poteto/noodle v0.1.5 with extended provider support.
+
+### Features
+
+* **dispatcher:** add opencode, dsh and hermes as one-shot stdin providers alongside claude and codex
+* **dispatcher:** inline preamble and skill content into prompts for providers without a system-prompt channel
+* **dispatcher:** set `DSH_PERMISSION_MODE=danger-full-access` for dsh dispatches so worktree commits are not blocked by the workspace-write sandbox
+* **parse:** canonical stream adapters for `opencode run --format json`, `dsh headless --json` and `hermes chat --format stream-json`, with provider detection and fixture coverage
+* **parse:** only emit a result event on terminal opencode `step_finish` (reason != tool-calls) so mid-run steps do not trip the meta-repair watchdog
+* **stamp:** route lines through the session provider adapter before falling back to content detection
+* **cli:** provider-aware repair menu and per-provider `[agents.*]` config tables
+
+### Bug Fixes
+
+* **worktree:** probe `.worktrees/probe` in `git check-ignore` so the dir-only ignore pattern is detected before the directory exists; previously every worktree creation appended a duplicate `.worktrees/` line, dirtying the root checkout and blocking merges
+
 ## [0.1.5](https://github.com/poteto/noodle/compare/v0.1.4...v0.1.5) (2026-03-03)
 
 ### Bug Fixes
