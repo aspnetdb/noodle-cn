@@ -58,7 +58,7 @@ Write them to the same paths under the project root (`.agents/skills/noodle/...`
 
 **Skip if:** `.noodle.toml` exists at the project root.
 
-Ask the user which provider they use: **Claude**, **Codex**, **DSH** (DeepSeek Harness), or **OpenCode**. Then generate `.noodle.toml`:
+Ask the user which provider they use: **Claude**, **Codex**, **DSH** (DeepSeek Harness), **OpenCode**, or **Hermes**. Then generate `.noodle.toml`:
 
 For **Claude**:
 ```toml
@@ -119,6 +119,23 @@ mode = "supervised"
 
 [routing.defaults]
 provider = "opencode"
+
+[skills]
+paths = [".agents/skills"]
+
+[adapters.backlog.scripts]
+sync = "adapters/backlog-sync"
+add = "adapters/backlog-add"
+done = "adapters/backlog-done"
+edit = "adapters/backlog-edit"
+```
+
+For **Hermes** (`hermes chat --oneshot`; omit `model` to use Hermes's configured default, or set `model = "provider/model"`):
+```toml
+mode = "supervised"
+
+[routing.defaults]
+provider = "hermes"
 
 [skills]
 paths = [".agents/skills"]

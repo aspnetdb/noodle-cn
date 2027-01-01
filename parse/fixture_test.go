@@ -64,9 +64,9 @@ func adapterForFixture(t *testing.T, fixtureName string) LogAdapter {
 	case strings.HasPrefix(name, "codex"):
 		return CodexAdapter{}
 	case strings.HasPrefix(name, "opencode"):
-		return OpencodeAdapter{}
+		return &OpencodeAdapter{}
 	case strings.HasPrefix(name, "dsh"):
-		return DshAdapter{}
+		return &DshAdapter{}
 	case strings.HasPrefix(name, "hermes"):
 		return HermesAdapter{}
 	default:

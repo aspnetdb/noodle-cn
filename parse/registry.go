@@ -64,8 +64,8 @@ func NewRegistry() *Registry {
 		adapters: map[string]LogAdapter{
 			"claude":   ClaudeAdapter{},
 			"codex":    CodexAdapter{},
-			"opencode": OpencodeAdapter{},
-			"dsh":      DshAdapter{},
+			"opencode": &OpencodeAdapter{},
+			"dsh":      &DshAdapter{},
 			"hermes":   HermesAdapter{},
 		},
 	}

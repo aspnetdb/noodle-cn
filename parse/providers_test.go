@@ -95,7 +95,7 @@ func TestNewRegistryRegistersExtendedProviders(t *testing.T) {
 }
 
 func TestOpencodeStepFinishTerminalReason(t *testing.T) {
-	a := OpencodeAdapter{}
+	a := &OpencodeAdapter{}
 
 	intermediate := `{"type":"step_finish","timestamp":1798798537339,"sessionID":"s","part":{"type":"step-finish","reason":"tool-calls","cost":0.01,"tokens":{"input":10,"output":5}}}`
 	events, err := a.Parse([]byte(intermediate))

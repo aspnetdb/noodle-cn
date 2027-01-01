@@ -9,7 +9,16 @@ import (
 // (DeepSeek Harness one-shot profile). Event types: session, status
 // (phase: turn_start/step_start/step_end/turn_end), thinking, text,
 // tool_call, tool_result, final.
-type DshAdapter struct{}
+//
+// The adapter is stateful: dsh reports token usage on step_end lines while
+// the terminal turn_end line carries none, so usage is accumulated across
+// steps and attached to the turn_end result event. Adapter instances are
+// created per session (each stamp.Processor builds its own parse.Registry),
+// so the accumulation never mixes sessions.
+type DshAdapter struct {
+	tokensIn  int
+	tokensOut int
+}
 
 type dshLine struct {
 	Type     string          `json:"type"`
@@ -25,7 +34,7 @@ type dshLine struct {
 	Reason   json.RawMessage `json:"reason"`
 }
 
-func (DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
+func (a *DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 	var payload dshLine
 	if err := json.Unmarshal(line, &payload); err != nil {
 		return nil, err
@@ -43,13 +52,27 @@ func (DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 		switch payload.Phase {
 		case "turn_end":
 			kind := extractStringField(payload.Reason, "kind")
+			if kind == "" {
+				// Tolerate a plain-string reason ("stop") in addition to the
+				// object shape ({"kind":"completed"}) seen in live streams.
+				var plain string
+				if err := json.Unmarshal(payload.Reason, &plain); err == nil {
+					kind = strings.TrimSpace(plain)
+				}
+			}
+			if strings.EqualFold(kind, "stop") || strings.EqualFold(kind, "end_turn") {
+				kind = "completed"
+			}
 			if kind == "" || kind == "completed" {
 				event := CanonicalEvent{
 					Type:      EventResult,
 					Message:   "turn complete",
 					Timestamp: ts,
 				}
-				event.TokensIn, event.TokensOut = extractDshUsage(payload.Usage)
+				in, out := extractDshUsage(payload.Usage)
+				a.tokensIn += in
+				a.tokensOut += out
+				event.TokensIn, event.TokensOut = a.tokensIn, a.tokensOut
 				return []CanonicalEvent{event}, nil
 			}
 			return []CanonicalEvent{{
@@ -57,8 +80,15 @@ func (DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 				Message:   "turn ended: " + kind,
 				Timestamp: ts,
 			}}, nil
+		case "step_end":
+			// dsh reports token usage per step; the terminal turn_end line
+			// carries none, so accumulate here and attach at turn_end.
+			in, out := extractDshUsage(payload.Usage)
+			a.tokensIn += in
+			a.tokensOut += out
+			return nil, nil
 		default:
-			// turn_start/step_start/step_end are progress markers.
+			// turn_start/step_start are progress markers.
 			return nil, nil
 		}
 	case "text":
@@ -100,8 +130,18 @@ func (DshAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 			Message:   "run complete",
 			Timestamp: ts,
 		}}, nil
+	case "thinking":
+		text := strings.TrimSpace(payload.Text)
+		if text == "" {
+			return nil, nil
+		}
+		return []CanonicalEvent{{
+			Type:      EventAction,
+			Message:   "thinking:" + truncateForEventMessage(text),
+			Timestamp: ts,
+		}}, nil
 	default:
-		// thinking and unknown types carry no canonical activity.
+		// Unknown types carry no canonical activity.
 		return nil, nil
 	}
 }

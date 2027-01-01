@@ -18,7 +18,10 @@ func Validate(config Config) ValidationResult {
 		Diagnostics: make([]ConfigDiagnostic, 0),
 	}
 
-	if config.Routing.Defaults.Provider == "" || config.Routing.Defaults.Model == "" {
+	// opencode/dsh/hermes CLIs pick their own model when none is configured,
+	// so an empty model is only fatal for providers that require one.
+	if config.Routing.Defaults.Provider == "" ||
+		(config.Routing.Defaults.Model == "" && !providerSelfSelectsModel(config.Routing.Defaults.Provider)) {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
 			FieldPath: "routing.defaults",
 			Message:   "provider and model must both be configured",

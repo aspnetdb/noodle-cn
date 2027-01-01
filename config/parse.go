@@ -74,7 +74,7 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 	if !metadata.IsDefined("routing", "defaults", "provider") {
 		config.Routing.Defaults.Provider = defaultRoutingProvider
 	}
-	if !metadata.IsDefined("routing", "defaults", "model") {
+	if !metadata.IsDefined("routing", "defaults", "model") && !providerSelfSelectsModel(config.Routing.Defaults.Provider) {
 		config.Routing.Defaults.Model = defaultRoutingModel
 	}
 
@@ -210,6 +210,18 @@ func appendNormalizedValueDiagnostic(diagnostics *[]ConfigDiagnostic, fieldPath,
 	})
 }
 
+// providerSelfSelectsModel reports whether the provider CLI picks its own
+// model when no --model/-m flag is passed. For these providers Noodle must
+// not inject the claude default model, which would be an invalid flag value.
+func providerSelfSelectsModel(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "opencode", "dsh", "hermes":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *[]ConfigDiagnostic) {
 	mode := stringx.Normalize(config.Mode)
 	switch mode {
@@ -242,7 +254,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		config.Routing.Defaults.Provider = defaultRoutingProvider
 	}
 
-	if strings.TrimSpace(config.Routing.Defaults.Model) == "" {
+	if strings.TrimSpace(config.Routing.Defaults.Model) == "" && !providerSelfSelectsModel(config.Routing.Defaults.Provider) {
 		if metadata.IsDefined("routing", "defaults", "model") {
 			appendNormalizedValueDiagnostic(diagnostics, "routing.defaults.model",
 				fmt.Sprintf("model not set; using %q", defaultRoutingModel),

@@ -18,7 +18,7 @@ max_concurrent = 4
 
 `max_concurrent` defaults to 4. This caps how many local agent processes run simultaneously, independent of the global `max_concurrency` ceiling.
 
-Supported providers on this runtime: `claude`, `codex`, `dsh` (DeepSeek Harness headless), and `opencode`. The `dsh` and `opencode` providers are process-runtime only — sprite images ship the Claude and Codex CLIs, not those two.
+Supported providers on this runtime: `claude`, `codex`, `dsh` (DeepSeek Harness headless), `opencode`, and `hermes` (Hermes Agent). The `dsh`, `opencode`, and `hermes` providers are process-runtime only — sprite images ship the Claude and Codex CLIs, not those three.
 
 ## Sprites
 

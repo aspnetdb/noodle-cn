@@ -9,7 +9,13 @@ import (
 // OpencodeAdapter parses `opencode run --format json` NDJSON events.
 // Each line carries {"type": <event>, "timestamp": <epoch ms>, "sessionID": ..., "part": {...}}
 // with the payload nested under "part" (except error/retry lines).
-type OpencodeAdapter struct{}
+// OpencodeAdapter is stateful: real `opencode run --format json` streams open
+// with step_start (no message_start), so the first step_start is mapped to the
+// canonical init event and later ones are progress noise. Instances are created
+// per session via parse.NewRegistry, so the state never mixes sessions.
+type OpencodeAdapter struct {
+	sawInit bool
+}
 
 type opencodeLine struct {
 	Type      string          `json:"type"`
@@ -49,7 +55,7 @@ type opencodePartTime struct {
 	End   int64 `json:"end"`
 }
 
-func (OpencodeAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
+func (a *OpencodeAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 	var payload opencodeLine
 	if err := json.Unmarshal(line, &payload); err != nil {
 		return nil, err
@@ -60,7 +66,18 @@ func (OpencodeAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 		ts = parseAnyTimestamp(payload.Timestamp)
 	}
 	switch payload.Type {
+	case "step_start":
+		if a.sawInit {
+			return nil, nil
+		}
+		a.sawInit = true
+		return []CanonicalEvent{{
+			Type:      EventInit,
+			Message:   "opencode session started",
+			Timestamp: ts,
+		}}, nil
 	case "message_start":
+		a.sawInit = true
 		return []CanonicalEvent{{
 			Type:      EventInit,
 			Message:   "opencode session started",

@@ -6,14 +6,14 @@ import (
 )
 
 func TestOpencodeAdapterLifecycle(t *testing.T) {
-	adapter := OpencodeAdapter{}
+	adapter := &OpencodeAdapter{}
 	cases := []struct {
 		line     string
 		wantType EventType
 		contains string
 	}{
 		{`{"type":"step_start","timestamp":1772000000000,"sessionID":"ses_1","part":{"type":"step-start"}}`, EventInit, "opencode"},
-		{`{"type":"text","timestamp":1772000000001,"sessionID":"ses_1","part":{"type":"text","text":"working on it"}}`, EventAction, "text:working on it"},
+		{`{"type":"text","timestamp":1772000000001,"sessionID":"ses_1","part":{"type":"text","text":"working on it","time":{"start":1772000000000,"end":1772000000001}}}`, EventAction, "text:working on it"},
 		{`{"type":"tool_use","timestamp":1772000000002,"sessionID":"ses_1","part":{"type":"tool","tool":"bash","state":{"status":"completed","output":"ok"}}}`, EventAction, "bash"},
 		{`{"type":"tool_use","timestamp":1772000000003,"sessionID":"ses_1","part":{"type":"tool","tool":"bash","state":{"status":"error","error":"exit 1"}}}`, EventError, "exit 1"},
 		{`{"type":"error","timestamp":1772000000004,"sessionID":"ses_1","error":{"type":"unknown","message":"run failed"}}`, EventError, "run failed"},
@@ -36,14 +36,14 @@ func TestOpencodeAdapterLifecycle(t *testing.T) {
 }
 
 func TestOpencodeStepFinishCostAndTokens(t *testing.T) {
-	adapter := OpencodeAdapter{}
+	adapter := &OpencodeAdapter{}
 	line := `{"type":"step_finish","timestamp":1772000000005,"sessionID":"ses_1","part":{"type":"step-finish","reason":"stop","cost":0.02,"tokens":{"input":100,"output":40}}}`
 	events, err := adapter.Parse([]byte(line))
 	if err != nil {
 		t.Fatalf("parse step_finish: %v", err)
 	}
-	if len(events) != 1 || events[0].Type != EventAction {
-		t.Fatalf("step_finish not mapped to action: %+v", events)
+	if len(events) != 1 || events[0].Type != EventResult {
+		t.Fatalf("terminal step_finish not mapped to result: %+v", events)
 	}
 	if events[0].CostUSD != 0.02 || events[0].TokensIn != 100 || events[0].TokensOut != 40 {
 		t.Fatalf("cost/tokens not carried: %+v", events[0])

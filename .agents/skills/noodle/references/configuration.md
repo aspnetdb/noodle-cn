@@ -25,8 +25,8 @@ mode = "supervised"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`, `"dsh"`, `"opencode"`) |
-| `model` | string | `"claude-opus-4-6"` | Model identifier. Optional for `dsh`/`opencode` — those CLIs select their own configured model |
+| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`, `"dsh"`, `"opencode"`, `"hermes"`) |
+| `model` | string | `"claude-opus-4-6"` | Model identifier. Optional for `dsh`/`opencode`/`hermes` — those CLIs select their own configured model |
 
 ## `[skills]`
 
@@ -71,6 +71,15 @@ Runs `dsh headless --json -` with the task on stdin. Process runtime only.
 | `args` | string[] | `[]` | Extra CLI arguments for every invocation |
 
 Runs `opencode run --format json --auto` with the prompt on stdin. Process runtime only.
+
+## `[agents.hermes]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the `hermes` binary (Hermes Agent) |
+| `args` | string[] | `[]` | Extra CLI arguments for every invocation |
+
+Runs `hermes chat --format stream-json --oneshot --query-file - --yolo --accept-hooks` with the prompt on stdin. Process runtime only.
 
 ## `[runtime]`
 
